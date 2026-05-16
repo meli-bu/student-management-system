@@ -1,0 +1,716 @@
+import javax.swing.*;
+import javax.swing.table.*;
+import javax.swing.event.*;
+import java.awt.*;
+import java.awt.event.*;
+import java.io.*;
+import java.util.ArrayList;
+
+public class StudentManagementSystem extends JFrame {
+
+    // ─── Theme Colors ────────────────────────────────────────────────────────
+    private final Color SIDEBAR_BG    = new Color(18, 22, 30);
+    private final Color SIDEBAR_HOVER = new Color(30, 36, 48);
+    private final Color ACCENT        = new Color(99, 102, 241);
+    private final Color ACCENT_DARK   = new Color(79, 82, 221);
+    private final Color SUCCESS       = new Color(34, 197, 94);
+    private final Color DANGER        = new Color(239, 68, 68);
+    private final Color WARNING       = new Color(245, 158, 11);
+    private final Color ON_LEAVE_CLR  = new Color(139, 92, 246);   // purple
+    private final Color BG_PAGE       = new Color(244, 245, 250);
+    private final Color CARD_BG       = Color.WHITE;
+    private final Color TEXT_PRIMARY  = new Color(15, 23, 42);
+    private final Color TEXT_MUTED    = new Color(100, 116, 139);
+    private final Color BORDER_COLOR  = new Color(226, 232, 240);
+    private final Color ROW_ALT       = new Color(248, 250, 255);
+
+    // ─── State ───────────────────────────────────────────────────────────────
+    private JPanel       cardPanel;
+    private CardLayout   cardLayout;
+    private DefaultTableModel tableModel;
+    // FIX: previewModel is now a class field so refreshDashboard() can populate it
+    private DefaultTableModel previewModel;
+    private JTable       table;
+    private JTextField   searchField;
+    private TableRowSorter<DefaultTableModel> sorter;
+
+    // Dashboard stat labels
+    private JLabel statTotal, statActive, statInactive, statOnLeave, statAvgGpa;
+
+    // ─── Constructor ─────────────────────────────────────────────────────────
+    public StudentManagementSystem() {
+        setTitle("University Student Management System");
+        setSize(1200, 750);
+        setMinimumSize(new Dimension(900, 600));
+        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+        setLayout(new BorderLayout());
+
+        // CHANGE: top nav bar instead of left sidebar
+        add(createTopNav(),       BorderLayout.NORTH);
+        add(createContentArea(),  BorderLayout.CENTER);
+
+        loadSampleData();
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  TOP NAVIGATION BAR  (replaces sidebar)
+    // ════════════════════════════════════════════════════════════════════════
+    private JPanel createTopNav() {
+        JPanel nav = new JPanel(new BorderLayout());
+        nav.setBackground(SIDEBAR_BG);
+        nav.setPreferredSize(new Dimension(0, 62));
+
+        // Left: logo + buttons
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setOpaque(false);
+
+        // Logo block
+        JPanel logoPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 18));
+        logoPanel.setOpaque(false);
+        JLabel logoIcon = new JLabel("🎓");
+        logoIcon.setFont(new Font("SansSerif", Font.PLAIN, 22));
+        JLabel logoText = new JLabel("EduSystem");
+        logoText.setForeground(Color.WHITE);
+        logoText.setFont(new Font("SansSerif", Font.BOLD, 18));
+        logoPanel.add(logoIcon);
+        logoPanel.add(logoText);
+        left.add(logoPanel);
+
+        // Vertical divider
+        JPanel divider = new JPanel();
+        divider.setPreferredSize(new Dimension(1, 62));
+        divider.setBackground(new Color(40, 46, 58));
+        left.add(divider);
+
+        // Nav buttons — directly under EduSystem label in the same bar
+        left.add(createTopNavButton("🏠  Dashboard",       "Dashboard"));
+        left.add(createTopNavButton("👥  Manage Students", "Students"));
+
+        nav.add(left, BorderLayout.WEST);
+
+        // Right: version tag
+        JLabel version = new JLabel("v2.0.0   ");
+        version.setForeground(new Color(70, 80, 100));
+        version.setFont(new Font("SansSerif", Font.PLAIN, 11));
+        version.setVerticalAlignment(SwingConstants.CENTER);
+        nav.add(version, BorderLayout.EAST);
+
+        return nav;
+    }
+
+    private JButton createTopNavButton(String text, String cardName) {
+        JButton btn = new JButton(text);
+        btn.setPreferredSize(new Dimension(170, 62));
+        btn.setHorizontalAlignment(SwingConstants.CENTER);
+        btn.setBackground(SIDEBAR_BG);
+        btn.setForeground(new Color(180, 190, 210));
+        btn.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        btn.setFocusPainted(false);
+        btn.setBorderPainted(false);
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+
+        btn.addMouseListener(new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) { btn.setBackground(SIDEBAR_HOVER); btn.setForeground(Color.WHITE); }
+            public void mouseExited (MouseEvent e) { btn.setBackground(SIDEBAR_BG);    btn.setForeground(new Color(180, 190, 210)); }
+        });
+        btn.addActionListener(e -> {
+            cardLayout.show(cardPanel, cardName);
+            if ("Dashboard".equals(cardName)) refreshDashboard();
+        });
+        return btn;
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  CONTENT AREA  (CardLayout)
+    // ════════════════════════════════════════════════════════════════════════
+    private JPanel createContentArea() {
+        cardLayout = new CardLayout();
+        cardPanel  = new JPanel(cardLayout);
+        cardPanel.setBackground(BG_PAGE);
+        cardPanel.add(createDashboardPanel(), "Dashboard");
+        cardPanel.add(createStudentPanel(),   "Students");
+        return cardPanel;
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  DASHBOARD PANEL
+    // ════════════════════════════════════════════════════════════════════════
+    private JPanel createDashboardPanel() {
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(BG_PAGE);
+        root.add(createTopBar("Dashboard", "Overview of student statistics"), BorderLayout.NORTH);
+
+        JPanel content = new JPanel(new GridBagLayout());
+        content.setBackground(BG_PAGE);
+        content.setBorder(BorderFactory.createEmptyBorder(24, 30, 24, 30));
+
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets  = new Insets(12, 12, 12, 12);
+        gbc.fill    = GridBagConstraints.BOTH;
+        gbc.weightx = 1;
+        gbc.weighty = 0;
+        gbc.gridy   = 0;
+
+        statTotal    = new JLabel("0");
+        statActive   = new JLabel("0");
+        statInactive = new JLabel("0");
+        statOnLeave  = new JLabel("0");
+        statAvgGpa   = new JLabel("0.00");
+
+        // IMPROVEMENT: 5 stat cards — properly split Active / Inactive / On Leave
+        gbc.gridx = 0; content.add(buildStatCard("Total Students",    statTotal,    "👥", ACCENT),        gbc);
+        gbc.gridx = 1; content.add(buildStatCard("Active",            statActive,   "✅", SUCCESS),        gbc);
+        gbc.gridx = 2; content.add(buildStatCard("Inactive",          statInactive, "⏸", WARNING),        gbc);
+        gbc.gridx = 3; content.add(buildStatCard("On Leave",          statOnLeave,  "🚶", ON_LEAVE_CLR),  gbc);
+        gbc.gridx = 4; content.add(buildStatCard("Average GPA",       statAvgGpa,   "📈", DANGER),         gbc);
+
+        // Recent students preview (fixed)
+        gbc.gridy    = 1;
+        gbc.gridx    = 0;
+        gbc.gridwidth = 5;
+        gbc.weighty  = 1;
+        content.add(createRecentTable(), gbc);
+
+        root.add(content, BorderLayout.CENTER);
+        return root;
+    }
+
+    private JPanel buildStatCard(String label, JLabel valueLabel, String icon, Color accent) {
+        JPanel card = new JPanel(new BorderLayout(10, 8));
+        card.setBackground(CARD_BG);
+        card.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(BORDER_COLOR, 1, true),
+            BorderFactory.createEmptyBorder(20, 22, 20, 22)
+        ));
+
+        JLabel iconLabel = new JLabel(icon);
+        iconLabel.setFont(new Font("SansSerif", Font.PLAIN, 28));
+
+        valueLabel.setFont(new Font("SansSerif", Font.BOLD, 32));
+        valueLabel.setForeground(accent);
+
+        JLabel nameLabel = new JLabel(label);
+        nameLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        nameLabel.setForeground(TEXT_MUTED);
+
+        JPanel text = new JPanel();
+        text.setOpaque(false);
+        text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+        text.add(valueLabel);
+        text.add(Box.createVerticalStrut(4));
+        text.add(nameLabel);
+
+        card.add(iconLabel, BorderLayout.WEST);
+        card.add(text,      BorderLayout.CENTER);
+        return card;
+    }
+
+    // FIX: previewModel is now a class field — refreshDashboard() can update it
+    private JPanel createRecentTable() {
+        JPanel panel = new JPanel(new BorderLayout(0, 12));
+        panel.setBackground(CARD_BG);
+        panel.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(BORDER_COLOR, 1, true),
+            BorderFactory.createEmptyBorder(16, 20, 16, 20)
+        ));
+
+        JLabel title = new JLabel("Recent Students  (last 5, sorted by GPA)");
+        title.setFont(new Font("SansSerif", Font.BOLD, 15));
+        title.setForeground(TEXT_PRIMARY);
+        panel.add(title, BorderLayout.NORTH);
+
+        String[] cols = {"ID", "Name", "Major", "GPA", "Status"};
+        previewModel = new DefaultTableModel(cols, 0) {
+            public boolean isCellEditable(int r, int c) { return false; }
+        };
+        JTable preview = new JTable(previewModel);
+        styleTable(preview);
+        // IMPROVEMENT: status badges in the preview table too
+        preview.getColumnModel().getColumn(3).setCellRenderer(new GpaCellRenderer());
+        preview.getColumnModel().getColumn(4).setCellRenderer(new StatusBadgeRenderer());
+
+        JScrollPane sp = new JScrollPane(preview);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.getViewport().setBackground(CARD_BG);
+        panel.add(sp, BorderLayout.CENTER);
+        return panel;
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  STUDENTS PANEL
+    // ════════════════════════════════════════════════════════════════════════
+    private JPanel createStudentPanel() {
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(BG_PAGE);
+        root.add(createTopBar("Student Records", "Add, edit, search and manage all students"), BorderLayout.NORTH);
+
+        JPanel content = new JPanel(new BorderLayout(0, 16));
+        content.setBackground(BG_PAGE);
+        content.setBorder(BorderFactory.createEmptyBorder(20, 30, 24, 30));
+
+        content.add(createStudentToolbar(), BorderLayout.NORTH);
+
+        String[] cols = {"ID", "Name", "Major", "GPA", "Status"};
+        tableModel = new DefaultTableModel(cols, 0) {
+            public boolean isCellEditable(int r, int c) { return false; }
+        };
+        table  = new JTable(tableModel);
+        sorter = new TableRowSorter<>(tableModel);
+        table.setRowSorter(sorter);
+        styleTable(table);
+
+        // IMPROVEMENT: GPA color renderer + status badges
+        table.getColumnModel().getColumn(3).setCellRenderer(new GpaCellRenderer());
+        table.getColumnModel().getColumn(4).setCellRenderer(new StatusBadgeRenderer());
+
+        // IMPROVEMENT: double-click a row to edit
+        table.addMouseListener(new MouseAdapter() {
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && table.getSelectedRow() >= 0)
+                    showStudentDialog(table.getSelectedRow());
+            }
+        });
+
+        // IMPROVEMENT: Delete key shortcut
+        table.getInputMap(JComponent.WHEN_FOCUSED)
+             .put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "deleteRow");
+        table.getActionMap().put("deleteRow", new AbstractAction() {
+            public void actionPerformed(ActionEvent e) { deleteSelected(); }
+        });
+
+        JScrollPane sp = new JScrollPane(table);
+        sp.setBorder(BorderFactory.createLineBorder(BORDER_COLOR));
+        sp.getViewport().setBackground(CARD_BG);
+        content.add(sp, BorderLayout.CENTER);
+
+        JLabel statusBar = new JLabel(" ");
+        statusBar.setFont(new Font("SansSerif", Font.ITALIC, 12));
+        statusBar.setForeground(TEXT_MUTED);
+        content.add(statusBar, BorderLayout.SOUTH);
+
+        tableModel.addTableModelListener(e ->
+            statusBar.setText("  " + tableModel.getRowCount() + " student(s) total  •  Double-click a row to edit  •  Delete key to remove")
+        );
+
+        root.add(content, BorderLayout.CENTER);
+        return root;
+    }
+
+    private JPanel createStudentToolbar() {
+        JPanel bar = new JPanel(new BorderLayout(12, 0));
+        bar.setOpaque(false);
+        bar.setBorder(BorderFactory.createEmptyBorder(0, 0, 4, 0));
+
+        searchField = new JTextField(24);
+        searchField.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        searchField.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(BORDER_COLOR),
+            BorderFactory.createEmptyBorder(6, 10, 6, 10)
+        ));
+        searchField.putClientProperty("JTextField.placeholderText", "Search by name, ID or major…");
+        searchField.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate (DocumentEvent e) { applyFilter(); }
+            public void removeUpdate (DocumentEvent e) { applyFilter(); }
+            public void changedUpdate(DocumentEvent e) { applyFilter(); }
+        });
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        left.setOpaque(false);
+        left.add(new JLabel("🔍 "));
+        left.add(searchField);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        right.setOpaque(false);
+        right.add(styledBtn("+ Add Student",  ACCENT,     ACCENT_DARK,           e -> showStudentDialog(null)));
+        right.add(styledBtn("✏ Edit",         SUCCESS,    SUCCESS.darker(),       e -> editSelected()));
+        right.add(styledBtn("🗑 Delete",       DANGER,     DANGER.darker(),        e -> deleteSelected()));
+        right.add(styledBtn("📤 Export CSV",   TEXT_MUTED, TEXT_MUTED.darker(),   e -> exportCSV()));
+
+        bar.add(left,  BorderLayout.WEST);
+        bar.add(right, BorderLayout.EAST);
+        return bar;
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  COMMON HELPERS
+    // ════════════════════════════════════════════════════════════════════════
+    private JPanel createTopBar(String title, String subtitle) {
+        JPanel bar = new JPanel(new BorderLayout());
+        bar.setBackground(CARD_BG);
+        bar.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_COLOR),
+            BorderFactory.createEmptyBorder(18, 30, 18, 30)
+        ));
+
+        JLabel t = new JLabel(title);
+        t.setFont(new Font("SansSerif", Font.BOLD, 22));
+        t.setForeground(TEXT_PRIMARY);
+
+        JLabel s = new JLabel(subtitle);
+        s.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        s.setForeground(TEXT_MUTED);
+
+        JPanel text = new JPanel();
+        text.setOpaque(false);
+        text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+        text.add(t);
+        text.add(s);
+        bar.add(text, BorderLayout.WEST);
+        return bar;
+    }
+
+    private JButton styledBtn(String text, Color bg, Color hover, ActionListener al) {
+        JButton btn = new JButton(text);
+        btn.setBackground(bg);
+        btn.setForeground(Color.WHITE);
+        btn.setFont(new Font("SansSerif", Font.BOLD, 13));
+        btn.setFocusPainted(false);
+        btn.setBorderPainted(false);
+        btn.setPreferredSize(new Dimension(130, 38));
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        btn.addMouseListener(new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) { btn.setBackground(hover); }
+            public void mouseExited (MouseEvent e) { btn.setBackground(bg); }
+        });
+        btn.addActionListener(al);
+        return btn;
+    }
+
+    private void styleTable(JTable t) {
+        t.setRowHeight(38);
+        t.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        t.setShowVerticalLines(false);
+        t.setGridColor(BORDER_COLOR);
+        t.setSelectionBackground(new Color(219, 222, 255));
+        t.setSelectionForeground(TEXT_PRIMARY);
+        t.setBackground(CARD_BG);
+
+        t.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            public Component getTableCellRendererComponent(JTable tbl, Object val,
+                    boolean sel, boolean foc, int row, int col) {
+                super.getTableCellRendererComponent(tbl, val, sel, foc, row, col);
+                setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
+                if (!sel) setBackground(row % 2 == 0 ? CARD_BG : ROW_ALT);
+                setForeground(TEXT_PRIMARY);
+                return this;
+            }
+        });
+
+        JTableHeader header = t.getTableHeader();
+        header.setBackground(new Color(30, 41, 59));
+        header.setForeground(Color.WHITE);
+        header.setFont(new Font("SansSerif", Font.BOLD, 13));
+        header.setPreferredSize(new Dimension(0, 44));
+        header.setBorder(BorderFactory.createEmptyBorder());
+        header.setReorderingAllowed(false);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  ADD / EDIT DIALOG
+    // ════════════════════════════════════════════════════════════════════════
+    private void showStudentDialog(Integer editRow) {
+        boolean isEdit = (editRow != null);
+        JDialog dlg = new JDialog(this, isEdit ? "Edit Student" : "Add New Student", true);
+        dlg.setSize(460, 380);
+        dlg.setResizable(false);
+        dlg.setLocationRelativeTo(this);
+        dlg.setLayout(new BorderLayout());
+
+        JPanel header = new JPanel(new BorderLayout());
+        header.setBackground(ACCENT);
+        header.setBorder(BorderFactory.createEmptyBorder(16, 20, 16, 20));
+        JLabel hTitle = new JLabel(isEdit ? "✏  Edit Student Record" : "➕  Add New Student");
+        hTitle.setForeground(Color.WHITE);
+        hTitle.setFont(new Font("SansSerif", Font.BOLD, 16));
+        header.add(hTitle, BorderLayout.WEST);
+        dlg.add(header, BorderLayout.NORTH);
+
+        JPanel form = new JPanel(new GridLayout(5, 2, 12, 14));
+        form.setBackground(CARD_BG);
+        form.setBorder(BorderFactory.createEmptyBorder(24, 28, 10, 28));
+
+        JTextField idField     = formField();
+        JTextField nameField   = formField();
+        JTextField majorField  = formField();
+        JTextField gpaField    = formField();
+        JComboBox<String> statusBox = new JComboBox<>(new String[]{"Active", "Inactive", "On Leave"});
+        statusBox.setFont(new Font("SansSerif", Font.PLAIN, 14));
+
+        if (isEdit) {
+            int modelRow = table.convertRowIndexToModel(editRow);
+            idField   .setText((String) tableModel.getValueAt(modelRow, 0));
+            nameField .setText((String) tableModel.getValueAt(modelRow, 1));
+            majorField.setText((String) tableModel.getValueAt(modelRow, 2));
+            gpaField  .setText((String) tableModel.getValueAt(modelRow, 3));
+            statusBox .setSelectedItem(tableModel.getValueAt(modelRow, 4));
+            idField.setEditable(false);
+            idField.setBackground(new Color(240, 242, 245));
+        }
+
+        form.add(formLabel("Student ID *")); form.add(idField);
+        form.add(formLabel("Full Name *"));  form.add(nameField);
+        form.add(formLabel("Major"));        form.add(majorField);
+        form.add(formLabel("GPA (0–4.0)")); form.add(gpaField);
+        form.add(formLabel("Status"));       form.add(statusBox);
+        dlg.add(form, BorderLayout.CENTER);
+
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 12));
+        btnRow.setBackground(CARD_BG);
+        JButton cancel = new JButton("Cancel");
+        cancel.setPreferredSize(new Dimension(90, 36));
+        cancel.addActionListener(e -> dlg.dispose());
+
+        JButton save = new JButton(isEdit ? "Save Changes" : "Add Student");
+        save.setBackground(ACCENT);
+        save.setForeground(Color.WHITE);
+        save.setFocusPainted(false);
+        save.setBorderPainted(false);
+        save.setPreferredSize(new Dimension(130, 36));
+
+        save.addActionListener(e -> {
+            String id     = idField.getText().trim();
+            String name   = nameField.getText().trim();
+            String major  = majorField.getText().trim();
+            String gpaStr = gpaField.getText().trim();
+            String status = (String) statusBox.getSelectedItem();
+
+            if (id.isEmpty() || name.isEmpty()) {
+                showError(dlg, "Student ID and Full Name are required.");
+                return;
+            }
+            double gpa = 0;
+            if (!gpaStr.isEmpty()) {
+                try {
+                    gpa = Double.parseDouble(gpaStr);
+                    if (gpa < 0 || gpa > 4.0) throw new NumberFormatException();
+                } catch (NumberFormatException ex) {
+                    showError(dlg, "GPA must be a number between 0.0 and 4.0.");
+                    return;
+                }
+            }
+            if (!isEdit) {
+                for (int r = 0; r < tableModel.getRowCount(); r++) {
+                    if (id.equalsIgnoreCase((String) tableModel.getValueAt(r, 0))) {
+                        showError(dlg, "A student with this ID already exists.");
+                        return;
+                    }
+                }
+            }
+
+            Object[] row = {id, name, major, String.format("%.2f", gpa), status};
+            if (isEdit) {
+                int modelRow = table.convertRowIndexToModel(editRow);
+                for (int c = 0; c < row.length; c++) tableModel.setValueAt(row[c], modelRow, c);
+            } else {
+                tableModel.addRow(row);
+            }
+            dlg.dispose();
+        });
+
+        btnRow.add(cancel);
+        btnRow.add(save);
+        dlg.add(btnRow, BorderLayout.SOUTH);
+        dlg.setVisible(true);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  ACTIONS
+    // ════════════════════════════════════════════════════════════════════════
+    private void editSelected() {
+        int row = table.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Please select a student to edit.", "No Selection", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        showStudentDialog(row);
+    }
+
+    private void deleteSelected() {
+        int[] rows = table.getSelectedRows();
+        if (rows.length == 0) {
+            JOptionPane.showMessageDialog(this, "Please select one or more students to delete.", "No Selection", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(this,
+            "Delete " + rows.length + " selected student(s)? This cannot be undone.",
+            "Confirm Delete", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) return;
+        ArrayList<Integer> modelRows = new ArrayList<>();
+        for (int r : rows) modelRows.add(table.convertRowIndexToModel(r));
+        modelRows.sort((a, b) -> b - a);
+        for (int mr : modelRows) tableModel.removeRow(mr);
+    }
+
+    private void applyFilter() {
+        String text = searchField.getText().trim();
+        if (text.isEmpty()) { sorter.setRowFilter(null); return; }
+        try { sorter.setRowFilter(RowFilter.regexFilter("(?i)" + text)); }
+        catch (Exception ignored) {}
+    }
+
+    private void exportCSV() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Save CSV");
+        chooser.setSelectedFile(new File("students.csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        try (PrintWriter pw = new PrintWriter(chooser.getSelectedFile())) {
+            pw.println("ID,Name,Major,GPA,Status");
+            for (int r = 0; r < tableModel.getRowCount(); r++) {
+                StringBuilder sb = new StringBuilder();
+                for (int c = 0; c < tableModel.getColumnCount(); c++) {
+                    if (c > 0) sb.append(",");
+                    sb.append("\"").append(tableModel.getValueAt(r, c)).append("\"");
+                }
+                pw.println(sb);
+            }
+            JOptionPane.showMessageDialog(this, "Exported successfully!", "Export Done", JOptionPane.INFORMATION_MESSAGE);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(this, "Export failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    // FIX: refreshDashboard now correctly tallies each status separately
+    //      and populates the previewModel (class-level field)
+    private void refreshDashboard() {
+        if (tableModel == null) return;
+        int total = tableModel.getRowCount(), active = 0, inactive = 0, onLeave = 0;
+        double gpaSum = 0; int gpaCount = 0;
+
+        // Collect rows for preview, sorted by GPA desc
+        ArrayList<Object[]> rows = new ArrayList<>();
+        for (int r = 0; r < total; r++) {
+            String status = (String) tableModel.getValueAt(r, 4);
+            if      ("Active".equals(status))   active++;
+            else if ("Inactive".equals(status)) inactive++;
+            else                                onLeave++;
+
+            try { gpaSum += Double.parseDouble((String) tableModel.getValueAt(r, 3)); gpaCount++; }
+            catch (NumberFormatException ignored) {}
+
+            rows.add(new Object[]{
+                tableModel.getValueAt(r, 0),
+                tableModel.getValueAt(r, 1),
+                tableModel.getValueAt(r, 2),
+                tableModel.getValueAt(r, 3),
+                tableModel.getValueAt(r, 4)
+            });
+        }
+
+        statTotal   .setText(String.valueOf(total));
+        statActive  .setText(String.valueOf(active));
+        statInactive.setText(String.valueOf(inactive));
+        statOnLeave .setText(String.valueOf(onLeave));
+        statAvgGpa  .setText(gpaCount > 0 ? String.format("%.2f", gpaSum / gpaCount) : "–");
+
+        // Populate preview: sort by GPA descending, show top 5
+        if (previewModel != null) {
+            rows.sort((a, b) -> {
+                try {
+                    double ga = Double.parseDouble((String) a[3]);
+                    double gb = Double.parseDouble((String) b[3]);
+                    return Double.compare(gb, ga);
+                } catch (NumberFormatException e) { return 0; }
+            });
+            previewModel.setRowCount(0);
+            int limit = Math.min(5, rows.size());
+            for (int i = 0; i < limit; i++) previewModel.addRow(rows.get(i));
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  FORM HELPERS
+    // ════════════════════════════════════════════════════════════════════════
+    private JTextField formField() {
+        JTextField f = new JTextField();
+        f.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        f.setBorder(BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(BORDER_COLOR),
+            BorderFactory.createEmptyBorder(6, 10, 6, 10)
+        ));
+        return f;
+    }
+
+    private JLabel formLabel(String text) {
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(new Font("SansSerif", Font.BOLD, 13));
+        lbl.setForeground(TEXT_PRIMARY);
+        return lbl;
+    }
+
+    private void showError(Component parent, String msg) {
+        JOptionPane.showMessageDialog(parent, msg, "Validation Error", JOptionPane.ERROR_MESSAGE);
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  STATUS BADGE RENDERER
+    // ════════════════════════════════════════════════════════════════════════
+    class StatusBadgeRenderer extends DefaultTableCellRenderer {
+        public Component getTableCellRendererComponent(JTable tbl, Object val,
+                boolean sel, boolean foc, int row, int col) {
+            JLabel lbl = (JLabel) super.getTableCellRendererComponent(tbl, val, sel, foc, row, col);
+            lbl.setOpaque(true);
+            lbl.setHorizontalAlignment(SwingConstants.CENTER);
+            lbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+            String status = val == null ? "" : val.toString();
+            switch (status) {
+                case "Active":   lbl.setBackground(new Color(220, 252, 231)); lbl.setForeground(new Color(21, 128, 61));  break;
+                case "Inactive": lbl.setBackground(new Color(254, 226, 226)); lbl.setForeground(new Color(185, 28, 28)); break;
+                default:         lbl.setBackground(new Color(237, 233, 254)); lbl.setForeground(new Color(109, 40, 217)); break;
+            }
+            if (sel) { lbl.setBackground(new Color(219, 222, 255)); lbl.setForeground(TEXT_PRIMARY); }
+            return lbl;
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  IMPROVEMENT: GPA COLOR RENDERER
+    //  Green ≥ 3.5 | Yellow ≥ 2.5 | Red < 2.5
+    // ════════════════════════════════════════════════════════════════════════
+    class GpaCellRenderer extends DefaultTableCellRenderer {
+        public Component getTableCellRendererComponent(JTable tbl, Object val,
+                boolean sel, boolean foc, int row, int col) {
+            JLabel lbl = (JLabel) super.getTableCellRendererComponent(tbl, val, sel, foc, row, col);
+            lbl.setHorizontalAlignment(SwingConstants.CENTER);
+            lbl.setFont(new Font("SansSerif", Font.BOLD, 13));
+            if (!sel) {
+                lbl.setBackground(row % 2 == 0 ? CARD_BG : ROW_ALT);
+                try {
+                    double gpa = Double.parseDouble(val == null ? "0" : val.toString());
+                    if      (gpa >= 3.5) lbl.setForeground(new Color(21, 128, 61));
+                    else if (gpa >= 2.5) lbl.setForeground(new Color(146, 64, 14));
+                    else                 lbl.setForeground(new Color(185, 28, 28));
+                } catch (NumberFormatException e) {
+                    lbl.setForeground(TEXT_MUTED);
+                }
+            }
+            return lbl;
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  SAMPLE DATA
+    // ════════════════════════════════════════════════════════════════════════
+    private void loadSampleData() {
+        Object[][] data = {
+        // example
+            {"S001", "Abenezer Mulugeta", "Computer Science", "3.85", "Active"},
+            {"S002", "Dagmawi Tsehayu",   "Mathematics",      "3.40", "Inactive"},
+            {"S003", "Melat Mulubirhan",  "Physics",          "3.75", "Active"},
+            {"S004", "Melat Biruk",       "Engineering",      "3.20", "Active"},
+            {"S006", "Ermiyas Sisay",     "Chemistry",        "2.90", "On Leave"},
+            {"S007", "Eshetu Tsegaye",    "Computer Science", "3.95", "Active"},
+        };
+        for (Object[] row : data) tableModel.addRow(row);
+        refreshDashboard();
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    //  MAIN
+    // ════════════════════════════════════════════════════════════════════════
+    public static void main(String[] args) {
+        try { UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName()); }
+        catch (Exception ignored) {}
+        SwingUtilities.invokeLater(() -> new StudentManagementSystem().setVisible(true));
+    }
+}
